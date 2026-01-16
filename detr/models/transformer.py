@@ -19,6 +19,23 @@ import pdb
 import IPython
 e = IPython.embed
 
+# Transformer 类 - 总指挥,整合编码器和解码器，像工厂的流水线总控
+# 调用流程: 输入图像 → flatten 拉平 → 编码器处理 → 解码器处理 → 输出结果
+# 输入：(1, 256, 32, 32) 一张图像（1个图像，256个特征，32×32大小）
+# 处理：自动拉平成 (1024, 1, 256) 的序列格式
+# 输出：所有层的特征堆栈
+# 完整数据流示意：
+# 原始输入 (B, C, H, W)
+#     ↓
+# 拉平成序列 (H*W, B, C)
+#     ↓
+# 编码器 6 层 ← 每层都是：自注意力 + 前向网络
+#     ↓
+# 内存输出 (H*W, B, C)
+#     ↓
+# 解码器 6 层 ← 每层都是：自注意力 + 交叉注意力 + 前向网络
+#     ↓
+# 最终输出 (层数, B, 查询数, C)
 class Transformer(nn.Module):
 
     def __init__(self, d_model=512, nhead=8, num_encoder_layers=6,
@@ -78,6 +95,11 @@ class Transformer(nn.Module):
         hs = hs.transpose(1, 2)
         return hs
 
+
+# 编码器/解码器 - 流水线的两个阶段
+# 编码器：像一个"阅卷老师"，逐层理解输入信息；
+# 每一层都做一遍：自注意力 → 反思 → 前向网络 → 反思
+
 class TransformerEncoder(nn.Module):
 
     def __init__(self, encoder_layer, num_layers, norm=None):
@@ -101,6 +123,9 @@ class TransformerEncoder(nn.Module):
 
         return output
 
+# 解码器
+# 像一个"答题生"，结合编码器的理解来生成答案
+# 做三个操作：自我思考 → 查看编码器内容 → 前向思考
 
 class TransformerDecoder(nn.Module):
 
@@ -142,7 +167,16 @@ class TransformerDecoder(nn.Module):
 
         return output.unsqueeze(0)
 
-
+# 编码器层 (TransformerEncoderLayer) - 单层的工作流程
+# forward_post 流程（后归一化版本）：
+#   输入 → 加位置编码 → 自注意力（自己和自己互动）
+#        → 残差连接+归一化（保留原信息）
+#        → 两层全连接网络（升维→激活→降维）
+#        → 残差连接+归一化
+#        → 输出
+# 自注意力：让每个词看看其他词，互相影响
+# 残差连接：保留原始信息，不要完全改变
+# 全连接网络：做更复杂的非线性转化
 class TransformerEncoderLayer(nn.Module):
 
     def __init__(self, d_model, nhead, dim_feedforward=2048, dropout=0.1,
@@ -202,7 +236,15 @@ class TransformerEncoderLayer(nn.Module):
             return self.forward_pre(src, src_mask, src_key_padding_mask, pos)
         return self.forward_post(src, src_mask, src_key_padding_mask, pos)
 
-
+# 解码器层 (TransformerDecoderLayer) - 更复杂的工作流程
+# 3个注意力步骤：
+#   1. 自注意力：解码器内部互动
+#   2. 跨注意力：解码器查看编码器的输出
+#   3. 前向网络：最后的思考加工
+# forward_post（后归一化） vs forward_pre（前归一化）：
+# 归一化就是"标准化"数据，让数据均匀分布
+# post：先做操作→再标准化（新方式，更稳定）
+# pre：先标准化→再做操作（旧方式）
 class TransformerDecoderLayer(nn.Module):
 
     def __init__(self, d_model, nhead, dim_feedforward=2048, dropout=0.1,

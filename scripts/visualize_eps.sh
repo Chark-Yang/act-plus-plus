@@ -1,3 +1,5 @@
+#知乎作者Alvin自己写的脚本，进行数据可视化
+
 # python3 record_sim_episodes.py --task_name sim_transfer_cube_scripted --dataset_dir ~/data/sim_transfer_cube_scripted --num_episodes 50 --onscreen_render
 # if args less than 2, return
 if [ $# -lt 2 ]; then

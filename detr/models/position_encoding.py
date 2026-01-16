@@ -1,6 +1,9 @@
 # Copyright (c) Facebook, Inc. and its affiliates. All Rights Reserved
 """
 Various positional encodings for the transformer.
+位置编码 是告诉 Transformer "你在哪里" 的机制
+如果没有位置信息，Transformer 看到的就是一堆无序的像素
+有了位置编码，Transformer 就知道"这个像素在图片的左上角"、"那个像素在右下角"
 """
 import math
 import torch
@@ -10,6 +13,9 @@ from util.misc import NestedTensor
 
 import IPython
 e = IPython.embed
+
+# 正弦位置编码 (PositionEmbeddingSine) - 标准方案
+# 作用：用数学公式生成位置信息（无需训练），和原论文 "Attention is All You Need" 一样
 
 class PositionEmbeddingSine(nn.Module):
     """
@@ -51,7 +57,19 @@ class PositionEmbeddingSine(nn.Module):
         pos = torch.cat((pos_y, pos_x), dim=3).permute(0, 3, 1, 2)
         return pos
 
-
+# 学习的位置编码 (PositionEmbeddingLearned) - 可训练方案
+# 作用：让模型自己学习位置信息（需要训练）
+# 特点：更灵活，但需要固定图片大小
+# 位置编码 = 行信息[i] + 列信息[j]
+# 代码流程:
+# 输入：图像张量 (batch, C, H, W)，假设 H=32, W=32
+#   ↓
+# 查表：行 0-31 的嵌入向量 → y_emb  (32, 256)
+# 查表：列 0-31 的嵌入向量 → x_emb  (32, 256)
+#   ↓
+# 对每个位置 (i, j)，合并 x_emb[j] 和 y_emb[i]
+#   ↓
+# 输出：位置编码 (batch, 512, H, W)
 class PositionEmbeddingLearned(nn.Module):
     """
     Absolute pos embedding, learned.

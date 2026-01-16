@@ -1,3 +1,5 @@
+#知乎作者Alvin自己写的脚本，用于生成仿真数据
+
 # if args less then 1, return
 if [ $# -lt 1 ]; then
     echo "Usage: $0 task_name"

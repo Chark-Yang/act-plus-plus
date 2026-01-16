@@ -1,3 +1,5 @@
+#知乎作者Alvin自己写的脚本，进行算法评估
+
 # if args less than 1, exit
 if [ $# -lt 1 ]; then
     echo "Usage: $0 task_name"

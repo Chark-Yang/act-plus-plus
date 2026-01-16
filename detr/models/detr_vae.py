@@ -1,6 +1,9 @@
 # Copyright (c) Facebook, Inc. and its affiliates. All Rights Reserved
 """
 DETR model and criterion classes.
+
+把 DETR（检测器）和 VAE（变分自编码器）结合在一起,那这个文件就是"大脑"，用来理解观看到的内容并做出决策
+从演示视频中学习机器人的控制策略
 """
 import torch
 from torch import nn
@@ -16,13 +19,18 @@ e = IPython.embed
 
 import pdb
 
+# 从一个正态分布（钟形曲线）中采样，得到潜在向量（latent）
+# mu（均值）是一个目标靶心，（对数方差）是靶心周围的模糊范围。我瞄准靶心，但加一点随机抖动（eps），这样每次射出的箭都稍微不同
+# 在没有精确方案时，机器人能生成多种合理的动作
 
 def reparametrize(mu, logvar):
     std = logvar.div(2).exp()
     eps = Variable(std.data.new(std.size()).normal_())
     return mu + std * eps
 
-
+# 用正弦和余弦函数生成位置编码，位置编码的"坐标系"
+# 想象一个卷尺，每个刻度都有特定的图案（正弦波），Transformer 用这个图案告诉自己"现在是序列的第几步了
+# 在 ACT 中，你教机器人的视频是一个序列：第1帧→第2帧→...→第50帧。这个函数确保模型知道每一步的"时间位置"
 def get_sinusoid_encoding_table(n_position, d_hid):
     def get_position_angle_vec(position):
         return [position / np.power(10000, 2 * (hid_j // 2) / d_hid) for hid_j in range(d_hid)]
@@ -88,7 +96,10 @@ class DETRVAE(nn.Module):
             self.latent_out_proj = nn.Linear(self.latent_dim, hidden_dim) # project latent sample to embedding
         self.additional_pos_embed = nn.Embedding(2, hidden_dim) # learned position embedding for proprio and latent
 
-
+    # 学习"动作的本质"，把动作序列压缩成一个潜在向量（latent code），就像给动作"拍照存档"
+    # 编码器像一个"记忆压缩机"。你给它看一个完整的动作序列（100个关键帧），它压缩成一个向量（比如32维）。
+    # 这个向量里包含了"这个动作的本质特征"——是快速还是缓慢、是精确还是粗糙、是左手主导还是双手配合。
+    # 如果是训练时（actions 不为 None），encoder 会工作；如果是测试时（actions 为 None），就用随机或预设的潜在向量。
     def encode(self, qpos, actions=None, is_pad=None, vq_sample=None):
         bs, _ = qpos.shape
         if self.encoder is None:
@@ -145,6 +156,11 @@ class DETRVAE(nn.Module):
 
         return latent_input, probs, binaries, mu, logvar
 
+    # 从代码生成动作，根据当前状态和潜在代码，预测下一步的机械臂动作。
+    # 调用 encode：得到潜在向量---》视觉特征提取：用骨干网络（ResNet）处理每个摄像头的图像
+    # ---》状态融合：融合摄像头特征、机械臂位置（proprioception）和潜在代码--》通过 Transformer Decoder：用查询向量（query）和自注意力生成动作预测
+    # 输出动作
+
     def forward(self, qpos, image, env_state, actions=None, is_pad=None, vq_sample=None):
         """
         qpos: batch, qpos_dim
@@ -181,7 +197,10 @@ class DETRVAE(nn.Module):
         return a_hat, is_pad_hat, [mu, logvar], probs, binaries
 
 
-
+# 一个更简单的模型，不用 Transformer，直接用 CNN 提特征，然后 MLP 生成动作
+# 如果 DETR-VAE 是"聪明的翻译官"（用 Transformer 理解上下文），CNNMLP 是"快速的参考手册"（直接查表）。速度快，但理解能力弱
+# 骨干网络提特征---逐个摄像头压缩特征---展平所有特征---MLP 网络（就像神经元矩阵）产生动作
+# 什么时候用：当计算资源有限或不需要复杂推理时
 class CNNMLP(nn.Module):
     def __init__(self, backbones, state_dim, camera_names):
         """ Initializes the model.
@@ -238,7 +257,9 @@ class CNNMLP(nn.Module):
         a_hat = self.mlp(features)
         return a_hat
 
-
+# 构建多层感知机，快速生成一个"层数可配置"的神经网络
+# 就像一个"积木工厂"。告诉它要多少层（hidden_depth），它就组装一个神经网络。
+# 中间层有 ReLU 激活（引入非线性），这让网络能学习复杂的动作
 def mlp(input_dim, hidden_dim, output_dim, hidden_depth):
     if hidden_depth == 0:
         mods = [nn.Linear(input_dim, output_dim)]
@@ -250,13 +271,14 @@ def mlp(input_dim, hidden_dim, output_dim, hidden_depth):
     trunk = nn.Sequential(*mods)
     return trunk
 
-
+# 建造 VAE 编码器，根据配置参数，组装一个 Transformer 编码器
+# 多头注意力让模型同时学习多种"关系"。比如，一个头学习"手和物体的关系"，另一个头学习"速度和力度的关系"。
 def build_encoder(args):
-    d_model = args.hidden_dim # 256
+    d_model = args.hidden_dim # 256，思想维度
     dropout = args.dropout # 0.1
-    nhead = args.nheads # 8
-    dim_feedforward = args.dim_feedforward # 2048
-    num_encoder_layers = args.enc_layers # 4 # TODO shared with VAE decoder
+    nhead = args.nheads # 8 多头注意力的"头数"（8个头，就像8个人同时分析）
+    dim_feedforward = args.dim_feedforward # 2048 隐藏层宽度（2048）
+    num_encoder_layers = args.enc_layers # 4 # TODO shared with VAE decoder 堆叠多少个编码层（4层）
     normalize_before = args.pre_norm # False
     activation = "relu"
 
@@ -267,7 +289,11 @@ def build_encoder(args):
 
     return encoder
 
-
+# "装配厂"，根据命令行参数，组装完整的 DETR-VAE 模型
+#  1. 为每个摄像头创建一个骨干网络（ResNet）
+#  2. 创建 Transformer 模块
+#  3.创建 Transformer 编码器（如果需要）
+#  4. 把它们组合成 DETRVAE 模型
 def build(args):
     state_dim = 14 # TODO hardcode
 
